@@ -1,0 +1,8 @@
+# One node with every kind of device.
+apiVersion: lab.devicenetwork.io/v1alpha1
+kind: Cluster
+name: minimal
+nodes:
+- name: node1
+  role: ControlPlane
+  profile: ../profiles/accelerated.yaml

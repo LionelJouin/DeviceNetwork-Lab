@@ -1,0 +1,36 @@
+# The RDMA NICs of the nodes, each moved as it is into the Pod claiming it.
+# The interfaces get no IP address: the KV cache is sent to the link-local
+# RoCE address of the NIC, which derives from its MAC address.
+apiVersion: devicenetwork.io/v1alpha1
+kind: DeviceNetwork
+metadata:
+  name: rdma
+spec:
+  deviceSelectors:
+  - name: rdma-nics
+    selectors:
+    - cel:
+        expression: rdmaCapable
+  deviceConfigurations:
+  - name: host-device
+    deviceType: HostDevice
+    deviceSelectors:
+    - rdma-nics
+---
+apiVersion: resource.k8s.io/v1
+kind: ResourceClaimTemplate
+metadata:
+  name: rdma
+  namespace: llm-d
+spec:
+  spec:
+    devices:
+      requests:
+      - name: rdma
+        exactly:
+          deviceClassName: devicenetwork
+          allocationMode: ExactCount
+          count: 1
+          selectors:
+          - cel:
+              expression: device.attributes["multinetwork.networking.x-k8s.io"].podNetwork == "rdma"

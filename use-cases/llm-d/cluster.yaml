@@ -1,0 +1,15 @@
+# A control plane node and two nodes with RDMA NICs: the prefill instance
+# runs on one, the decode instance on the other.
+apiVersion: lab.devicenetwork.io/v1alpha1
+kind: Cluster
+name: llm-d
+nodes:
+- name: control-plane
+  role: ControlPlane
+  profile: ../../environment/profiles/plain.yaml
+- name: worker1
+  role: Worker
+  profile: ../../environment/profiles/accelerated.yaml
+- name: worker2
+  role: Worker
+  profile: ../../environment/profiles/accelerated.yaml

@@ -1,0 +1,165 @@
+# The prefill and the decode instances of the model, on different nodes, each
+# with an RDMA NIC claimed from the rdma DeviceNetwork.
+#
+# A userspace RDMA library opens the uverbs character device of the RDMA
+# device, which DeviceNetwork does not give to the Pod. So the containers are
+# privileged, to be allowed to open it, and they mount /dev/infiniband of the
+# node: the kernel creates the character device again when the RDMA device
+# moves into the Pod, which the /dev of a container, filled when the
+# container is created, may miss.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prefill
+  namespace: llm-d
+spec:
+  replicas: 1
+  # The instances do not share a node: a new Pod only fits once the old one
+  # is gone.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      llm-d.ai/role: prefill
+  template:
+    metadata:
+      labels:
+        llm-d.ai/inference-serving: "true"
+        llm-d.ai/role: prefill
+    spec:
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+          - topologyKey: kubernetes.io/hostname
+            labelSelector:
+              matchLabels:
+                llm-d.ai/inference-serving: "true"
+      resourceClaims:
+      - name: rdma
+        resourceClaimTemplateName: rdma
+      containers:
+      - name: vllm
+        image: docker.io/dnlab/vllm-rdma:latest
+        imagePullPolicy: Never
+        args:
+        - prefill
+        securityContext:
+          privileged: true
+        env:
+        # Where the decode instance reaches the NIXL agent of this one for
+        # the handshake, on the cluster network.
+        - name: VLLM_NIXL_SIDE_CHANNEL_HOST
+          valueFrom:
+            fieldRef:
+              fieldPath: status.podIP
+        - name: VLLM_NIXL_SIDE_CHANNEL_PORT
+          value: "5600"
+        # The routing sidecar keeps its connections for longer than the 5
+        # seconds of vLLM.
+        - name: VLLM_HTTP_TIMEOUT_KEEP_ALIVE
+          value: "120"
+        ports:
+        - name: http
+          containerPort: 8000
+        - name: nixl
+          containerPort: 5600
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8000
+          periodSeconds: 5
+        volumeMounts:
+        - name: shm
+          mountPath: /dev/shm
+        - name: infiniband
+          mountPath: /dev/infiniband
+      volumes:
+      - name: shm
+        emptyDir:
+          medium: Memory
+      - name: infiniband
+        hostPath:
+          path: /dev/infiniband
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: decode
+  namespace: llm-d
+spec:
+  replicas: 1
+  # The instances do not share a node: a new Pod only fits once the old one
+  # is gone.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      llm-d.ai/role: decode
+  template:
+    metadata:
+      labels:
+        llm-d.ai/inference-serving: "true"
+        llm-d.ai/role: decode
+    spec:
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+          - topologyKey: kubernetes.io/hostname
+            labelSelector:
+              matchLabels:
+                llm-d.ai/inference-serving: "true"
+      resourceClaims:
+      - name: rdma
+        resourceClaimTemplateName: rdma
+      initContainers:
+      # The llm-d routing sidecar: it receives the requests of the router,
+      # sends them to the prefill instance the router chose, then to the
+      # decode instance of this Pod with the location of the KV cache.
+      - name: routing-proxy
+        image: ghcr.io/llm-d/llm-d-router-disagg-sidecar:v1.1.0
+        restartPolicy: Always
+        args:
+        - --port=8000
+        - --model-server-port=8200
+        - --kv-connector=nixlv2
+        - --secure-serving=false
+        ports:
+        - name: http
+          containerPort: 8000
+      containers:
+      - name: vllm
+        image: docker.io/dnlab/vllm-rdma:latest
+        imagePullPolicy: Never
+        args:
+        - decode
+        securityContext:
+          privileged: true
+        env:
+        - name: VLLM_NIXL_SIDE_CHANNEL_HOST
+          valueFrom:
+            fieldRef:
+              fieldPath: status.podIP
+        - name: VLLM_NIXL_SIDE_CHANNEL_PORT
+          value: "5600"
+        ports:
+        - name: vllm
+          containerPort: 8200
+        - name: nixl
+          containerPort: 5600
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8200
+          periodSeconds: 5
+        volumeMounts:
+        - name: shm
+          mountPath: /dev/shm
+        - name: infiniband
+          mountPath: /dev/infiniband
+      volumes:
+      - name: shm
+        emptyDir:
+          medium: Memory
+      - name: infiniband
+        hostPath:
+          path: /dev/infiniband

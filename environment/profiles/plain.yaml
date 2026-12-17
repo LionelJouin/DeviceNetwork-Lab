@@ -1,0 +1,8 @@
+# A machine with no emulated device, for the nodes that only run Kubernetes
+# components.
+apiVersion: lab.devicenetwork.io/v1alpha1
+kind: NodeProfile
+name: plain
+numaNodes:
+- cpus: 2
+  memory: 4Gi

@@ -1,0 +1,30 @@
+# A machine with two NUMA nodes and three PCIe roots, holding every kind of
+# device: an RDMA NIC and an NVMe drive on the same PCIe root, a second RDMA
+# NIC on another root of the same NUMA node, and an SR-IOV NIC on the other
+# NUMA node.
+apiVersion: lab.devicenetwork.io/v1alpha1
+kind: NodeProfile
+name: accelerated
+numaNodes:
+- cpus: 4
+  memory: 4Gi
+  pcieRoots:
+  - devices:
+    - name: rdma0
+      type: RDMANIC
+    - name: nvme0
+      type: NVMe
+      nvme:
+        size: 1Gi
+  - devices:
+    - name: rdma1
+      type: RDMANIC
+- cpus: 2
+  memory: 2Gi
+  pcieRoots:
+  - devices:
+    - name: sriov0
+      type: SRIOVNIC
+      sriovNIC:
+        network: data
+        vfs: 4
